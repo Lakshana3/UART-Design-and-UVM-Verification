@@ -1,0 +1,127 @@
+package uart_pkg;
+ import uvm_pkg::*;`include "uvm_macros.svh"
+ localparam int CPB=8;
+ class uart_item extends uvm_sequence_item;
+   rand bit receive; rand bit [7:0] data;rand bit bad_stop;bit reset;
+   bit start,busy,tx,rx,valid,frame_error;bit [7:0] rx_data;
+   `uvm_object_utils(uart_item)
+   function new(string n="uart_item");super.new(n);endfunction
+ endclass
+ class uart_sequence extends uvm_sequence #(uart_item);
+   `uvm_object_utils(uart_sequence)
+   function new(string n="uart_sequence");super.new(n);endfunction
+   task send(bit r,bit [7:0] d,bit bad=0,bit rst=0);
+     uart_item t=uart_item::type_id::create("t");start_item(t);t.receive=r;t.data=d;t.bad_stop=bad;t.reset=rst;finish_item(t);
+   endtask
+   task body();
+     send(0,0,0,1);
+     for(int i=0;i<256;i++) begin send(0,i);send(1,i);end
+     send(1,8'hA5,1);send(1,8'h55);send(0,8'hFF);
+     repeat(100) begin
+       uart_item t=uart_item::type_id::create("random");
+       start_item(t);if(!t.randomize() with {bad_stop==0;}) `uvm_fatal("RAND","failed")
+       finish_item(t);
+     end
+   endtask
+ endclass
+ class uart_driver extends uvm_driver #(uart_item);
+   `uvm_component_utils(uart_driver)
+   virtual uart_if vif;
+   function new(string n,uvm_component p);super.new(n,p);endfunction
+   function void build_phase(uvm_phase p);super.build_phase(p);if(!uvm_config_db#(virtual uart_if)::get(this,"","vif",vif)) `uvm_fatal("VIF","missing interface") endfunction
+   task serial_bit(bit b);
+     @(negedge vif.clk);vif.rx=b;repeat(CPB-1) @(negedge vif.clk);
+   endtask
+   task run_phase(uvm_phase p);
+     vif.rst_n=0;vif.start=0;vif.rx=1;vif.tx_data=0;
+     forever begin
+       seq_item_port.get_next_item(req);
+       if(req.reset) begin @(negedge vif.clk);vif.rst_n=0;repeat(3) @(negedge vif.clk);vif.rst_n=1;end
+       else if(req.receive) begin
+         serial_bit(0);for(int i=0;i<8;i++) serial_bit(req.data[i]);serial_bit(!req.bad_stop);
+         serial_bit(1);serial_bit(1);
+       end else begin
+         @(negedge vif.clk);while(vif.busy) @(negedge vif.clk);
+         vif.tx_data=req.data;vif.start=1;@(negedge vif.clk);vif.start=0;
+         repeat(10*CPB+2) @(negedge vif.clk);
+       end
+       seq_item_port.item_done();
+     end
+   endtask
+ endclass
+ class uart_monitor extends uvm_monitor;
+   `uvm_component_utils(uart_monitor)
+   virtual uart_if vif;uvm_analysis_port #(uart_item) ap;
+   function new(string n,uvm_component p);super.new(n,p);ap=new("ap",this);endfunction
+   function void build_phase(uvm_phase p);super.build_phase(p);if(!uvm_config_db#(virtual uart_if)::get(this,"","vif",vif)) `uvm_fatal("VIF","missing interface") endfunction
+   task run_phase(uvm_phase p);
+     forever begin
+       uart_item t;@(posedge vif.clk);t=uart_item::type_id::create("sample");
+       t.reset=!vif.rst_n;t.start=vif.start;t.data=vif.tx_data;t.rx=vif.rx;t.busy=vif.busy;
+       #1;t.tx=vif.tx;t.valid=vif.valid;t.frame_error=vif.frame_error;t.rx_data=vif.rx_data;
+       ap.write(t);
+     end
+   endtask
+ endclass
+ class uart_scoreboard extends uvm_subscriber #(uart_item);
+   `uvm_component_utils(uart_scoreboard)
+   bit [9:0] expected_frame;int tx_remaining,rx_age=-1;bit [7:0] rx_expected;
+   int tx_frames,rx_frames,bad_frames,errors;bit exp_valid,exp_error;
+   covergroup cg with function sample(bit receive,bit [7:0] d,bit bad);
+     cp_dir: coverpoint receive;
+     cp_data: coverpoint d {bins all_bytes[]={ [0:255] };}
+     cp_bad: coverpoint bad;
+     cross cp_dir,cp_data;
+   endgroup
+   function new(string n,uvm_component p);super.new(n,p);cg=new;endfunction
+   function void write(uart_item t);
+     if(t.reset) begin tx_remaining=0;rx_age=-1;return;end
+     if(t.start&&!t.busy) begin expected_frame={1'b1,t.data,1'b0};tx_remaining=10*CPB;tx_frames++;cg.sample(0,t.data,0);end
+     if(tx_remaining>0) begin
+       if(t.tx!==expected_frame[(10*CPB-tx_remaining)/CPB]) begin errors++; `uvm_error("TX","serial bit mismatch") end
+       tx_remaining--;
+     end else if(t.tx!==1'b1) begin errors++; `uvm_error("TX","idle line not high") end
+     exp_valid=0;exp_error=0;
+     // Decode input independently at fixed sample offsets from start edge.
+     if(rx_age==-2) begin if(t.rx) rx_age=-1;end
+     else if(rx_age==-1) begin if(!t.rx) begin rx_age=0;rx_expected=0;end end
+     else begin
+       rx_age++;
+       if(rx_age==CPB/2 && t.rx) rx_age=-1;
+       else if(rx_age>=CPB+CPB/2 && rx_age<9*CPB+CPB/2 && (rx_age-CPB/2)%CPB==0)
+         rx_expected[(rx_age-CPB/2)/CPB-1]=t.rx;
+       else if(rx_age==9*CPB+CPB/2) begin
+         exp_valid=t.rx;exp_error=!t.rx;rx_age=t.rx?-1:-2;
+         if(exp_valid) rx_frames++;else bad_frames++;
+         cg.sample(1,rx_expected,exp_error);
+       end
+     end
+     if(t.valid!==exp_valid||t.frame_error!==exp_error||(exp_valid&&t.rx_data!==rx_expected)) begin errors++; `uvm_error("RX","receiver mismatched expected data or status") end
+   endfunction
+   function void report_phase(uvm_phase p);
+     `uvm_info("SUMMARY",$sformatf("TX=%0d RX=%0d framing=%0d errors=%0d coverage=%0.2f%%",tx_frames,rx_frames,bad_frames,errors,cg.get_inst_coverage()),UVM_LOW)
+     if(tx_frames<256||rx_frames<256||bad_frames==0||errors) `uvm_error("RESULT","UART checks failed or absent")
+   endfunction
+ endclass
+ class uart_agent extends uvm_agent;
+  `uvm_component_utils(uart_agent)
+  uvm_sequencer #(uart_item) sq;uart_driver drv;uart_monitor mon;
+  function new(string n,uvm_component p);super.new(n,p);endfunction
+  function void build_phase(uvm_phase p);super.build_phase(p);sq=new("sq",this);drv=uart_driver::type_id::create("drv",this);mon=uart_monitor::type_id::create("mon",this);endfunction
+  function void connect_phase(uvm_phase p);drv.seq_item_port.connect(sq.seq_item_export);endfunction
+ endclass
+ class uart_env extends uvm_env;
+  `uvm_component_utils(uart_env)
+  uart_agent ag;uart_scoreboard sb;
+  function new(string n,uvm_component p);super.new(n,p);endfunction
+  function void build_phase(uvm_phase p);super.build_phase(p);ag=uart_agent::type_id::create("ag",this);sb=uart_scoreboard::type_id::create("sb",this);endfunction
+  function void connect_phase(uvm_phase p);ag.mon.ap.connect(sb.analysis_export);endfunction
+ endclass
+ class uart_test extends uvm_test;
+  `uvm_component_utils(uart_test)
+  uart_env env;
+  function new(string n,uvm_component p);super.new(n,p);endfunction
+  function void build_phase(uvm_phase p);super.build_phase(p);env=uart_env::type_id::create("env",this);endfunction
+  task run_phase(uvm_phase p);uart_sequence s=uart_sequence::type_id::create("seq");p.raise_objection(this);s.start(env.ag.sq);p.drop_objection(this);endtask
+ endclass
+endpackage

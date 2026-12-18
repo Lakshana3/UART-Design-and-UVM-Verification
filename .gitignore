@@ -1,0 +1,7 @@
+build/
+work/
+transcript
+*.wlf
+*.vcd
+*.ucdb
+results/*.log

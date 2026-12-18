@@ -1,0 +1,2 @@
+PASS: 1513 software frames; all 256 bytes with both stop-bit values.
+Reference-model checks only; RTL/UVM simulation pending.
