@@ -21,3 +21,8 @@ Requires a UVM-capable Questa installation and license plus UVM source tree; not
 Python reference model checks passed; see results/reference_test.txt.
 
 **Verified on 19 December 2026:** RTL smoke regression passed; class-based UVM regression passed with Verilator 5.055 and Accellera UVM 2020.3.1 (seed 42): 310 TX frames, 304 valid RX frames and one framing-error test; 100.00% defined functional coverage, zero UVM errors and zero UVM fatals. See [verified UVM results and CI log](results/uvm-pass-2026-12-19.md) and [RTL smoke evidence](results/rtl-smoke-2026-12-19.md). Functional coverage is limited to the defined covergroups, not exhaustive proof or code coverage. This repository is a learning reconstruction of prior academic work.
+
+
+## Additional RTL corner regression (19 December 2026)
+Additional RX RTL regression passes 768 total contiguous byte frames across CLKS_PER_BIT 4, 8 and 16, with false-start rejection, bad stop recovery and reset during an incomplete frame. Input remains synchronously sampled; this does not validate CDC or real baud mismatch tolerance.
+[Actual passing GitHub Actions run](https://github.com/Lakshana3/UART-Design-and-UVM-Verification/actions/runs/50462864201). Tested commit `dd437f83f64d87b02c2ab5ccc2a54b646c0b637b`. The prior class-based UVM design/testbench source is unchanged.
