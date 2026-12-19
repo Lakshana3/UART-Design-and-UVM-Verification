@@ -11,7 +11,7 @@ module uart_rx #(parameter int CLKS_PER_BIT=8)(input logic clk,rst_n,rx,output l
        IDLE: if(!rx) begin state<=START;ticks<=0;end
        START: if(ticks==CLKS_PER_BIT/2-1) begin ticks<=0;idx<=0;state<=rx?IDLE:DATA;end else ticks<=ticks+1;
        DATA: if(ticks==CLKS_PER_BIT-1) begin ticks<=0;shift[idx]<=rx;if(idx==7) state<=STOP;else idx<=idx+1;end else ticks<=ticks+1;
-       STOP: if(ticks==CLKS_PER_BIT-1) begin ticks<=0;state<=IDLE;if(rx) begin data<=shift;valid<=1;end else begin frame_error<=1;state<=RECOVER;endend else ticks<=ticks+1;
+       STOP: if(ticks==CLKS_PER_BIT-1) begin ticks<=0;state<=IDLE;if(rx) begin data<=shift;valid<=1;end else begin frame_error<=1;state<=RECOVER;end end else ticks<=ticks+1;
        RECOVER: if(rx) state<=IDLE;
        default: state<=IDLE;
      endcase
