@@ -1,0 +1,41 @@
+name: Modern Verilator UVM regression
+on:
+  push:
+    paths:
+      - '.github/workflows/uvm-modern.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  uvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: YosysHQ/setup-oss-cad-suite@v4
+      - name: Record tool version and fetch supported UVM release
+        run: |
+          verilator --version
+          git clone --depth 1 --branch 2020.3.1 https://github.com/accellera-official/uvm-core.git /tmp/uvm-core
+          git -C /tmp/uvm-core rev-parse HEAD
+      - name: Build UVM testbench with functional coverage
+        run: |
+          verilator --binary --timing --assert --coverage-user --timescale 1ns/1ps -Wno-fatal -j 2 --top-module top \
+            -CFLAGS "-O0" +define+UVM_NO_DPI +incdir+/tmp/uvm-core/src \
+            /tmp/uvm-core/src/uvm_pkg.sv -f tb/files.f
+      - name: Run class-based UVM regression and validate result
+        run: |
+          set -euo pipefail
+          ./obj_dir/Vtop +verilator+seed+42 +ntb_random_seed=42 | tee uvm.log
+          grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0([[:space:]]|$)' uvm.log
+          grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0([[:space:]]|$)' uvm.log
+          grep -E 'TX=[0-9]+ RX=[0-9]+ framing=[1-9][0-9]* errors=0 coverage=[0-9]+([.][0-9]+)?%' uvm.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uvm-regression-log
+          path: |
+            uvm.log
+            coverage.dat
+          if-no-files-found: ignore
+          retention-days: 14
