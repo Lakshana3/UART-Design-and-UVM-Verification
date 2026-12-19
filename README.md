@@ -18,4 +18,6 @@ bash scripts/run_questa.sh
 Requires a UVM-capable Questa installation and license plus UVM source tree; not bundled. Set SEED to vary randomized traffic. For Windows use equivalent simulator commands in supported shell.
 
 ## Status
-Python reference framing checks passed; see results/reference_test.txt. SystemVerilog compile, RTL simulation, UVM regression, waveforms, assertion results and measured coverage **pending**. This is a learning reconstruction, not an original or verified project submission.
+Python reference model checks passed; see results/reference_test.txt.
+
+**Verified on 19 December 2026:** RTL smoke regression passed; class-based UVM regression passed with Verilator 5.055 and Accellera UVM 2020.3.1 (seed 42): 310 TX frames, 304 valid RX frames and one framing-error test; 100.00% defined functional coverage, zero UVM errors and zero UVM fatals. See [verified UVM results and CI log](results/uvm-pass-2026-12-19.md) and [RTL smoke evidence](results/rtl-smoke-2026-12-19.md). Functional coverage is limited to the defined covergroups, not exhaustive proof or code coverage. This repository is a learning reconstruction of prior academic work.
