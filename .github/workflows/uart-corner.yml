@@ -1,0 +1,19 @@
+name: UART RX timing corner RTL regression
+on:
+  push:
+    paths: ['rtl/**', 'smoke/tb_rx_corner.sv', '.github/workflows/uart-corner.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: |
+          iverilog -g2012 -s tb_rx_corner -o /tmp/uart rtl/uart_rx.sv smoke/tb_rx_corner.sv
+          vvp /tmp/uart
