@@ -1,0 +1,33 @@
+name: Experimental UVM regression (Verilator)
+on:
+  push:
+    paths:
+      - '.github/workflows/uvm-experimental.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  uvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install simulator
+        run: sudo apt-get update && sudo apt-get install -y verilator
+      - name: Obtain public Accellera UVM source
+        run: |
+          git clone --depth 1 https://github.com/accellera-official/uvm-core.git /tmp/uvm-core
+          git -C /tmp/uvm-core rev-parse HEAD
+          verilator --version
+      - name: Compile class-based testbench
+        run: |
+          verilator --binary --timing --assert -Wno-fatal -j 2 --top-module top \
+            +define+UVM_NO_DPI +incdir+/tmp/uvm-core/src \
+            /tmp/uvm-core/src/uvm_pkg.sv -f tb/files.f
+      - name: Run UVM and check reports
+        run: |
+          set -euo pipefail
+          ./obj_dir/Vtop +ntb_random_seed=42 | tee uvm.log
+          grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0([[:space:]]|$)' uvm.log
+          grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0([[:space:]]|$)' uvm.log
+          grep -Eq 'SUMMARY|Observed 318 completed transactions' uvm.log
