@@ -10,4 +10,31 @@
 | U06 | Random requests | Both TX and RX checked by monitor and scoreboard |
 | U07 | Idle and completed frames | TX returns high; RX valid and frame error mutually exclusive |
 
-Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual UVM results pending. Follow-up tests: false start, asynchronous phase offsets, back-to-back frames with no additional idle, reset mid-frame, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
+Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual baseline UVM results recorded in results/uvm-pass-2026-12-19.md. Remaining UVM follow-up tests: asynchronous phase offsets, back-to-back frames with no additional idle, reset mid-frame, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
+
+## Expanded functional coverage closure (31 December 2026)
+
+The original 19 December run remains archived and unchanged. This extension targets
+the fixed CPB=8, synchronous 8-N-1 interface using monitor observations checked by
+the independent scoreboard:
+
+| Requirement | Required unique bins | Directed stimulus |
+|---|---:|---|
+| TX complete frame, all serial bits correct | 256 | All byte values |
+| RX valid frame, correct byte | 256 | All byte values |
+| RX bad-stop rejection, no valid pulse | 256 | All byte values with stop low |
+| Recovery after each distinct malformed byte | 256 | A valid frame follows every bad frame |
+| False start rejection | At least 1 | Low pulse shorter than half a bit, followed by valid frame |
+
+Native SystemVerilog covergroup: frame kind (TX valid / RX valid / RX bad stop)
+crossed with each byte. Checked-observation bitmaps independently enumerate the
+required unique bins and identify holes in the UVM transcript. Failure to close
+any required bin or any scoreboard mismatch fails the regression. The CI workflow
+builds once, runs seeds 42 and 20261231, checks native and explicit coverage,
+and retains separate logs/coverage databases if generated.
+
+This does not cover asynchronous CDC, baud tolerance, parity, reset mid-frame or
+ignored TX start while busy; existing separate RTL corner tests remain unchanged.
+Results for the expanded regression must come from its actual CI runs.
+
+**Measured result:** both seeds achieved closure. See the [31 December regression evidence](../results/functional-coverage-2026-12-31.md).
