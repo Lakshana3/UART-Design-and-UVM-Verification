@@ -5,6 +5,8 @@ on:
       - '.github/workflows/uvm-modern.yml'
       - 'tb/**'
       - 'rtl/**'
+      - 'scripts/rtl_code_coverage.py'
+      - 'scripts/rtl_coverage.vlt'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,23 +22,31 @@ jobs:
           verilator --version
           git clone --depth 1 --branch 2020.3.1 https://github.com/accellera-official/uvm-core.git /tmp/uvm-core
           git -C /tmp/uvm-core rev-parse HEAD
-      - name: Build UVM testbench with functional coverage
+      - name: Build UVM testbench with functional and RTL code coverage
         run: |
-          verilator --binary --timing --assert --coverage-user --timescale 1ns/1ps -Wno-fatal -j 2 --top-module top \
+          verilator --binary --timing --assert --coverage-user --coverage-line --coverage-branch --coverage-toggle --timescale 1ns/1ps -Wno-fatal -j 2 --top-module top \
             -CFLAGS "-O0" +define+UVM_NO_DPI +incdir+/tmp/uvm-core/src \
-            /tmp/uvm-core/src/uvm_pkg.sv -f tb/files.f
+            scripts/rtl_coverage.vlt /tmp/uvm-core/src/uvm_pkg.sv -f tb/files.f
       - name: Run class-based UVM regression and validate result
         run: |
           set -euo pipefail
           for seed in 42 20261231; do
             log="uvm-${seed}.log"
-            ./obj_dir/Vtop +verilator+seed+${seed} +ntb_random_seed=${seed} | tee "$log"
-            if [ -f coverage.dat ]; then mv coverage.dat "coverage-${seed}.dat"; fi
+            ./obj_dir/Vtop +verilator+seed+${seed} +ntb_random_seed=${seed} +verilator+coverage+file+coverage-${seed}.dat | tee "$log"
+            test -s "coverage-${seed}.dat"
             grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0([[:space:]]|$)' "$log"
             grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0([[:space:]]|$)' "$log"
             grep -E 'TX=[0-9]+ RX=[0-9]+ framing=[1-9][0-9]* errors=0 coverage=100\.?0*%' "$log"
             grep -E 'tx_bytes=256/256 rx_valid_bytes=256/256 rx_bad_bytes=256/256 recovery_bytes=256/256 false_starts=[1-9][0-9]*' "$log"
           done
+      - name: Merge and report RTL-only coverage points
+        run: |
+          set -euo pipefail
+          verilator_coverage --write coverage-merged.dat coverage-42.dat coverage-20261231.dat
+          python3 scripts/rtl_code_coverage.py --rtl rtl/uart_rx.sv rtl/uart_tx.sv --merged coverage-merged.dat --out coverage-rtl coverage-42.dat coverage-20261231.dat
+          verilator_coverage --report summary coverage-rtl/rtl-merged.dat | tee coverage-rtl/native-summary.txt
+          verilator_coverage --annotate coverage-rtl/annotated --annotate-all --annotate-points --annotate-min 1 coverage-rtl/rtl-merged.dat
+          cat coverage-rtl/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -44,5 +54,6 @@ jobs:
           path: |
             uvm-*.log
             coverage-*.dat
+            coverage-rtl/
           if-no-files-found: ignore
           retention-days: 14
