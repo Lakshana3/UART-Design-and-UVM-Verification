@@ -2,7 +2,7 @@ package uart_pkg;
  import uvm_pkg::*;`include "uvm_macros.svh"
  localparam int CPB=8;
  class uart_item extends uvm_sequence_item;
-   rand bit receive; rand bit [7:0] data;rand bit bad_stop;bit reset;
+   rand bit receive; rand bit [7:0] data;rand bit bad_stop;bit reset,false_start;
    bit start,busy,tx,rx,valid,frame_error;bit [7:0] rx_data;
    `uvm_object_utils(uart_item)
    function new(string n="uart_item");super.new(n);endfunction
@@ -10,13 +10,16 @@ package uart_pkg;
  class uart_sequence extends uvm_sequence #(uart_item);
    `uvm_object_utils(uart_sequence)
    function new(string n="uart_sequence");super.new(n);endfunction
-   task send(bit r,bit [7:0] d,bit bad=0,bit rst=0);
-     uart_item t=uart_item::type_id::create("t");start_item(t);t.receive=r;t.data=d;t.bad_stop=bad;t.reset=rst;finish_item(t);
+   task send(bit r,bit [7:0] d,bit bad=0,bit rst=0,bit glitch=0);
+     uart_item t=uart_item::type_id::create("t");start_item(t);t.receive=r;t.data=d;t.bad_stop=bad;t.reset=rst;t.false_start=glitch;finish_item(t);
    endtask
    task body();
      send(0,0,0,1);
      for(int i=0;i<256;i++) begin send(0,i);send(1,i);end
-     send(1,8'hA5,1);send(1,8'h55);send(0,8'hFF);
+     // Every malformed byte must be rejected and followed by successful recovery.
+     for(int i=0;i<256;i++) begin send(1,8'(i),1);send(1,8'(i));end
+     send(1,0,0,0,1); // shorter than half a bit: false start
+     send(1,8'h55);send(0,8'hFF);
      repeat(100) begin
        uart_item t=uart_item::type_id::create("random");
        start_item(t);if(!t.randomize() with {bad_stop==0;}) `uvm_fatal("RAND","failed")
@@ -37,7 +40,11 @@ package uart_pkg;
      forever begin
        seq_item_port.get_next_item(req);
        if(req.reset) begin @(negedge vif.clk);vif.rst_n=0;repeat(3) @(negedge vif.clk);vif.rst_n=1;end
-       else if(req.receive) begin
+       else if(req.false_start) begin
+         @(negedge vif.clk);vif.rx=0;
+         repeat(CPB/4) @(negedge vif.clk);
+         vif.rx=1;repeat(2*CPB) @(negedge vif.clk);
+       end else if(req.receive) begin
          serial_bit(0);for(int i=0;i<8;i++) serial_bit(req.data[i]);serial_bit(!req.bad_stop);
          serial_bit(1);serial_bit(1);
        end else begin
@@ -66,41 +73,74 @@ package uart_pkg;
  class uart_scoreboard extends uvm_subscriber #(uart_item);
    `uvm_component_utils(uart_scoreboard)
    bit [9:0] expected_frame;int tx_remaining,rx_age=-1;bit [7:0] rx_expected;
-   int tx_frames,rx_frames,bad_frames,errors;bit exp_valid,exp_error;
-   covergroup cg with function sample(bit receive,bit [7:0] d,bit bad);
-     cp_dir: coverpoint receive;
+   bit tx_good, awaiting_recovery;bit [7:0] rejected_byte;
+   int tx_frames,rx_frames,bad_frames,errors,false_starts;bit exp_valid,exp_error;
+   // Bitmaps count unique checked monitor observations, not generated items.
+   bit [255:0] tx_hits,rx_hits,bad_hits,recovery_hits;
+   covergroup cg with function sample(bit [1:0] kind,bit [7:0] d);
+     option.per_instance=1;
+     cp_kind: coverpoint kind {bins tx={0};bins rx_valid={1};bins rx_bad_stop={2};}
      cp_data: coverpoint d {bins all_bytes[]={ [0:255] };}
-     cp_bad: coverpoint bad;
-     cross cp_dir,cp_data;
+     cx_frame_byte: cross cp_kind,cp_data;
    endgroup
    function new(string n,uvm_component p);super.new(n,p);cg=new;endfunction
    function void write(uart_item t);
-     if(t.reset) begin tx_remaining=0;rx_age=-1;return;end
-     if(t.start&&!t.busy) begin expected_frame={1'b1,t.data,1'b0};tx_remaining=10*CPB;tx_frames++;cg.sample(0,t.data,0);end
+     bit false_start_seen;
+     if(t.reset) begin tx_remaining=0;rx_age=-1;awaiting_recovery=0;return;end
+     if(t.start&&!t.busy) begin
+       expected_frame={1'b1,t.data,1'b0};tx_remaining=10*CPB;tx_good=1;
+     end
      if(tx_remaining>0) begin
-       if(t.tx!==expected_frame[(10*CPB-tx_remaining)/CPB]) begin errors++; `uvm_error("TX","serial bit mismatch") end
+       if(t.tx!==expected_frame[(10*CPB-tx_remaining)/CPB]) begin
+         tx_good=0;errors++; `uvm_error("TX","serial bit mismatch")
+       end
        tx_remaining--;
+       if(tx_remaining==0) begin
+         tx_frames++;
+         if(tx_good) begin tx_hits[expected_frame[8:1]]=1;cg.sample(0,expected_frame[8:1]);end
+       end
      end else if(t.tx!==1'b1) begin errors++; `uvm_error("TX","idle line not high") end
-     exp_valid=0;exp_error=0;
+     exp_valid=0;exp_error=0;false_start_seen=0;
      // Decode input independently at fixed sample offsets from start edge.
      if(rx_age==-2) begin if(t.rx) rx_age=-1;end
      else if(rx_age==-1) begin if(!t.rx) begin rx_age=0;rx_expected=0;end end
      else begin
        rx_age++;
-       if(rx_age==CPB/2 && t.rx) rx_age=-1;
+       if(rx_age==CPB/2 && t.rx) begin rx_age=-1;false_start_seen=1;end
        else if(rx_age>=CPB+CPB/2 && rx_age<9*CPB+CPB/2 && (rx_age-CPB/2)%CPB==0)
          rx_expected[(rx_age-CPB/2)/CPB-1]=t.rx;
        else if(rx_age==9*CPB+CPB/2) begin
          exp_valid=t.rx;exp_error=!t.rx;rx_age=t.rx?-1:-2;
          if(exp_valid) rx_frames++;else bad_frames++;
-         cg.sample(1,rx_expected,exp_error);
        end
      end
-     if(t.valid!==exp_valid||t.frame_error!==exp_error||(exp_valid&&t.rx_data!==rx_expected)) begin errors++; `uvm_error("RX","receiver mismatched expected data or status") end
+     if(t.valid!==exp_valid||t.frame_error!==exp_error||(exp_valid&&t.rx_data!==rx_expected)) begin
+       errors++; `uvm_error("RX","receiver mismatched expected data or status")
+       awaiting_recovery=0;
+     end else begin
+       if(false_start_seen) false_starts++;
+       if(exp_error) begin
+         bad_hits[rx_expected]=1;cg.sample(2,rx_expected);
+         awaiting_recovery=1;rejected_byte=rx_expected;
+       end
+       if(exp_valid) begin
+         rx_hits[t.rx_data]=1;cg.sample(1,t.rx_data);
+         if(awaiting_recovery) begin recovery_hits[rejected_byte]=1;awaiting_recovery=0;end
+       end
+     end
    endfunction
    function void report_phase(uvm_phase p);
      `uvm_info("SUMMARY",$sformatf("TX=%0d RX=%0d framing=%0d errors=%0d coverage=%0.2f%%",tx_frames,rx_frames,bad_frames,errors,cg.get_inst_coverage()),UVM_LOW)
-     if(tx_frames<256||rx_frames<256||bad_frames==0||errors) `uvm_error("RESULT","UART checks failed or absent")
+     `uvm_info("COVERAGE_CLOSURE",$sformatf("tx_bytes=%0d/256 rx_valid_bytes=%0d/256 rx_bad_bytes=%0d/256 recovery_bytes=%0d/256 false_starts=%0d",$countones(tx_hits),$countones(rx_hits),$countones(bad_hits),$countones(recovery_hits),false_starts),UVM_LOW)
+     if(!((&tx_hits) && (&rx_hits) && (&bad_hits) && (&recovery_hits)) || false_starts==0 || errors || awaiting_recovery) begin
+       for(int b=0;b<256;b++) begin
+         if(!tx_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("TX byte %02h",b),UVM_LOW)
+         if(!rx_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("RX valid byte %02h",b),UVM_LOW)
+         if(!bad_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("RX bad-stop byte %02h",b),UVM_LOW)
+         if(!recovery_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("Recovery after bad byte %02h",b),UVM_LOW)
+       end
+       `uvm_error("RESULT","UART checks or coverage closure failed")
+     end
    endfunction
  endclass
  class uart_agent extends uvm_agent;
