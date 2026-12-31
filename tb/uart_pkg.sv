@@ -2,8 +2,8 @@ package uart_pkg;
  import uvm_pkg::*;`include "uvm_macros.svh"
  localparam int CPB=8;
  class uart_item extends uvm_sequence_item;
-   rand bit receive; rand bit [7:0] data;rand bit bad_stop;bit reset,false_start;
-   bit start,busy,tx,rx,valid,frame_error;bit [7:0] rx_data;
+   rand bit receive; rand bit [7:0] data;rand bit bad_stop;bit reset,false_start,reset_active;
+   bit start,busy,busy_after,tx,rx,valid,frame_error;bit [7:0] rx_data;
    `uvm_object_utils(uart_item)
    function new(string n="uart_item");super.new(n);endfunction
  endclass
@@ -25,6 +25,13 @@ package uart_pkg;
        start_item(t);if(!t.randomize() with {bad_stop==0;}) `uvm_fatal("RAND","failed")
        finish_item(t);
      end
+     // Receive nonzero data before reset; then abort concurrent TX and RX.
+     send(1,8'hA5);
+     begin
+       uart_item t=uart_item::type_id::create("active_reset");
+       start_item(t);t.reset_active=1;t.data=8'h3C;finish_item(t);
+     end
+     send(0,8'hC3);send(1,8'h5A); // Check normal communication after reset.
    endtask
  endclass
  class uart_driver extends uvm_driver #(uart_item);
@@ -40,7 +47,15 @@ package uart_pkg;
      forever begin
        seq_item_port.get_next_item(req);
        if(req.reset) begin @(negedge vif.clk);vif.rst_n=0;repeat(3) @(negedge vif.clk);vif.rst_n=1;end
-       else if(req.false_start) begin
+       else if(req.reset_active) begin
+         @(negedge vif.clk);while(vif.busy) @(negedge vif.clk);
+         vif.tx_data=req.data;vif.start=1;vif.rx=0;
+         @(negedge vif.clk);vif.start=0;
+         repeat(CPB+1) @(negedge vif.clk); // Both engines now have an incomplete frame.
+         vif.rst_n=0;vif.rx=1;
+         repeat(3) @(negedge vif.clk);
+         vif.rst_n=1;repeat(2) @(negedge vif.clk);
+       end else if(req.false_start) begin
          @(negedge vif.clk);vif.rx=0;
          repeat(CPB/4) @(negedge vif.clk);
          vif.rx=1;repeat(2*CPB) @(negedge vif.clk);
@@ -65,7 +80,7 @@ package uart_pkg;
      forever begin
        uart_item t;@(posedge vif.clk);t=uart_item::type_id::create("sample");
        t.reset=!vif.rst_n;t.start=vif.start;t.data=vif.tx_data;t.rx=vif.rx;t.busy=vif.busy;
-       #1;t.tx=vif.tx;t.valid=vif.valid;t.frame_error=vif.frame_error;t.rx_data=vif.rx_data;
+       #1;t.tx=vif.tx;t.busy_after=vif.busy;t.valid=vif.valid;t.frame_error=vif.frame_error;t.rx_data=vif.rx_data;
        ap.write(t);
      end
    endtask
@@ -73,8 +88,8 @@ package uart_pkg;
  class uart_scoreboard extends uvm_subscriber #(uart_item);
    `uvm_component_utils(uart_scoreboard)
    bit [9:0] expected_frame;int tx_remaining,rx_age=-1;bit [7:0] rx_expected;
-   bit tx_good, awaiting_recovery;bit [7:0] rejected_byte;
-   int tx_frames,rx_frames,bad_frames,errors,false_starts;bit exp_valid,exp_error;
+   bit tx_good, awaiting_recovery,in_reset;bit [7:0] rejected_byte;
+   int tx_frames,rx_frames,bad_frames,errors,false_starts,reset_events,active_resets;bit exp_valid,exp_error;
    // Bitmaps count unique checked monitor observations, not generated items.
    bit [255:0] tx_hits,rx_hits,bad_hits,recovery_hits;
    covergroup cg with function sample(bit [1:0] kind,bit [7:0] d);
@@ -86,7 +101,20 @@ package uart_pkg;
    function new(string n,uvm_component p);super.new(n,p);cg=new;endfunction
    function void write(uart_item t);
      bit false_start_seen;
-     if(t.reset) begin tx_remaining=0;rx_age=-1;awaiting_recovery=0;return;end
+     if(t.reset) begin
+       if(!in_reset) begin
+         reset_events++;
+         if(tx_remaining>0 && rx_age>=0) active_resets++;
+       end
+       in_reset=1;
+       // Monitor samples outputs after nonblocking reset assignments.
+       if(t.tx!==1'b1 || t.busy_after!==1'b0 || t.valid!==1'b0 ||
+          t.frame_error!==1'b0 || t.rx_data!==8'h00) begin
+         errors++; `uvm_error("RESET","TX/RX output not reset to idle/zero")
+       end
+       tx_remaining=0;rx_age=-1;awaiting_recovery=0;return;
+     end
+     in_reset=0;
      if(t.start&&!t.busy) begin
        expected_frame={1'b1,t.data,1'b0};tx_remaining=10*CPB;tx_good=1;
      end
@@ -131,8 +159,8 @@ package uart_pkg;
    endfunction
    function void report_phase(uvm_phase p);
      `uvm_info("SUMMARY",$sformatf("TX=%0d RX=%0d framing=%0d errors=%0d coverage=%0.2f%%",tx_frames,rx_frames,bad_frames,errors,cg.get_inst_coverage()),UVM_LOW)
-     `uvm_info("COVERAGE_CLOSURE",$sformatf("tx_bytes=%0d/256 rx_valid_bytes=%0d/256 rx_bad_bytes=%0d/256 recovery_bytes=%0d/256 false_starts=%0d",$countones(tx_hits),$countones(rx_hits),$countones(bad_hits),$countones(recovery_hits),false_starts),UVM_LOW)
-     if(!((&tx_hits) && (&rx_hits) && (&bad_hits) && (&recovery_hits)) || false_starts==0 || errors || awaiting_recovery) begin
+     `uvm_info("COVERAGE_CLOSURE",$sformatf("tx_bytes=%0d/256 rx_valid_bytes=%0d/256 rx_bad_bytes=%0d/256 recovery_bytes=%0d/256 false_starts=%0d reset_events=%0d active_resets=%0d",$countones(tx_hits),$countones(rx_hits),$countones(bad_hits),$countones(recovery_hits),false_starts,reset_events,active_resets),UVM_LOW)
+     if(!((&tx_hits) && (&rx_hits) && (&bad_hits) && (&recovery_hits)) || false_starts==0 || reset_events!=2 || active_resets!=1 || errors || awaiting_recovery) begin
        for(int b=0;b<256;b++) begin
          if(!tx_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("TX byte %02h",b),UVM_LOW)
          if(!rx_hits[b]) `uvm_info("COVERAGE_HOLE",$sformatf("RX valid byte %02h",b),UVM_LOW)

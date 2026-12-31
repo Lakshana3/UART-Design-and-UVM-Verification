@@ -10,7 +10,7 @@
 | U06 | Random requests | Both TX and RX checked by monitor and scoreboard |
 | U07 | Idle and completed frames | TX returns high; RX valid and frame error mutually exclusive |
 
-Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual baseline UVM results recorded in results/uvm-pass-2026-12-19.md. Remaining UVM follow-up tests: asynchronous phase offsets, back-to-back frames with no additional idle, reset mid-frame, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
+Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual baseline UVM results recorded in results/uvm-pass-2026-12-19.md. Remaining UVM follow-up tests: asynchronous phase offsets, back-to-back frames with no additional idle, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
 
 ## Expanded functional coverage closure (31 December 2026)
 
@@ -33,8 +33,17 @@ any required bin or any scoreboard mismatch fails the regression. The CI workflo
 builds once, runs seeds 42 and 20261231, checks native and explicit coverage,
 and retains separate logs/coverage databases if generated.
 
-This does not cover asynchronous CDC, baud tolerance, parity, reset mid-frame or
+The functional-coverage-only baseline did not cover asynchronous CDC, baud tolerance, parity, reset mid-frame or
 ignored TX start while busy; existing separate RTL corner tests remain unchanged.
 Results for the expanded regression must come from its actual CI runs.
 
 **Measured result:** both seeds achieved closure. See the [31 December regression evidence](../results/functional-coverage-2026-12-31.md).
+
+## RTL code coverage closure and active reset (31 December 2026)
+
+| Requirement | Test and observed check |
+|---|---|
+| U08 | Assert reset during simultaneous in-progress TX and RX frames. The cycle monitor checks TX idle/high and busy low; RX data and status cleared. |
+| U09 | Release reset, then complete independently checked TX and RX frames to demonstrate recovery. |
+
+Collect line/basic-block, branch outcome and directional toggle points with Verilator for each of seeds 42 and 20261231, then merge native databases. Keep all instrumented RTL points in the denominator, use a one-event hit threshold, and enumerate remaining points by source location. Scope: CPB=8 synchronous 8-N-1; UVM/testbench instrumentation excluded from RTL metrics. Functional coverage remains gated independently. The [measured closure report](../results/rtl-code-coverage-2026-12-31.md) documents actual results and residual holes; no force, exclusions or formal unreachability claims. Remaining follow-up: async phase/CDC and baud tolerance, no-idle back-to-back UVM frames, TX start while busy, and broader parameter sweeps.
