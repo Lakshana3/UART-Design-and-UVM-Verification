@@ -7,7 +7,7 @@ M.E. VLSI Design second-semester UVM coursework (2024): designed and verified an
 
 ## UVM architecture
 Sequence -> sequencer -> driver -> independent TX and RX DUTs -> cycle monitor -> scoreboard and functional coverage.
-The driver requests TX bytes and separately drives externally encoded RX frames (not just loopback). Monitor observes real serial pins and sampled outputs. Scoreboard checks TX bit timing and RX midpoint decoding/data/framing status. Directed test sends all 256 byte values in both directions, a malformed stop, a valid recovery byte, plus 100 randomized frames. Coverage bins all byte values × direction; framing-error bin. Interface assertions check mutually exclusive RX status and idle-high TX.
+The driver requests TX bytes and separately drives externally encoded RX frames (not just loopback). Monitor observes real serial pins and sampled outputs. Scoreboard checks TX bit timing and RX midpoint decoding/data/framing status. Directed tests send all 256 byte values in both directions, exercise all 256 malformed stop bytes with valid recovery frames, reject a false start, and send 100 randomized frames. Coverage crosses all byte values with TX / valid RX / bad-stop RX, and explicitly tracks successful recovery and false-start rejection. Interface assertions check mutually exclusive RX status and idle-high TX.
 
 ## Run
 ```bash
@@ -26,3 +26,6 @@ Python reference model checks passed; see results/reference_test.txt.
 ## Additional RTL corner regression (19 December 2026)
 Additional RX RTL regression passes 768 total contiguous byte frames across CLKS_PER_BIT 4, 8 and 16, with false-start rejection, bad stop recovery and reset during an incomplete frame. Input remains synchronously sampled; this does not validate CDC or real baud mismatch tolerance.
 [Actual passing GitHub Actions run](https://github.com/Lakshana3/UART-Design-and-UVM-Verification/actions/runs/50462864201). Tested commit `dd437f83f64d87b02c2ab5ccc2a54b646c0b637b`. The prior class-based UVM design/testbench source is unchanged.
+
+## Expanded UVM functional coverage (31 December 2026)
+Both seeds hit all 256 TX bytes, 256 valid RX bytes, 256 bad-stop bytes and 256 recovery bins; false-start rejection was observed once in each seed. Seed 42: 310 TX, 560 valid RX, 256 bad-stop frames. Seed 20261231: 314 TX, 556 valid RX, 256 bad-stop frames. Both seeds (42 and 20261231) passed with 100.00% defined functional coverage, all required explicit bins hit, zero UVM errors and zero UVM fatals. See the [verified coverage report](results/functional-coverage-2026-12-31.md), [coverage plan](docs/verification-plan.md) and [actual CI run](https://github.com/Lakshana3/UART-Design-and-UVM-Verification/actions/runs/52920495006). Coverage is scoped to the defined functional model; it is not RTL code coverage or exhaustive proof.

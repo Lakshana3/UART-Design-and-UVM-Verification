@@ -10,7 +10,7 @@
 | U06 | Random requests | Both TX and RX checked by monitor and scoreboard |
 | U07 | Idle and completed frames | TX returns high; RX valid and frame error mutually exclusive |
 
-Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual baseline UVM results recorded in results/uvm-pass-2026-12-19.md. Follow-up tests: false start, asynchronous phase offsets, back-to-back frames with no additional idle, reset mid-frame, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
+Coverage goal: full directed byte × direction, observe valid and framing-error cases; actual baseline UVM results recorded in results/uvm-pass-2026-12-19.md. Remaining UVM follow-up tests: asynchronous phase offsets, back-to-back frames with no additional idle, reset mid-frame, transmit start while busy, parameter sweep and CDC behavior. Software reference test additionally tests false start and non-center perturbation, not RTL noise tolerance.
 
 ## Expanded functional coverage closure (31 December 2026)
 
@@ -36,3 +36,5 @@ and retains separate logs/coverage databases if generated.
 This does not cover asynchronous CDC, baud tolerance, parity, reset mid-frame or
 ignored TX start while busy; existing separate RTL corner tests remain unchanged.
 Results for the expanded regression must come from its actual CI runs.
+
+**Measured result:** both seeds achieved closure. See the [31 December regression evidence](../results/functional-coverage-2026-12-31.md).
