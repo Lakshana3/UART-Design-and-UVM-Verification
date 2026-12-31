@@ -37,7 +37,7 @@ jobs:
             grep -Eq 'UVM_ERROR[[:space:]]*:[[:space:]]*0([[:space:]]|$)' "$log"
             grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*0([[:space:]]|$)' "$log"
             grep -E 'TX=[0-9]+ RX=[0-9]+ framing=[1-9][0-9]* errors=0 coverage=100\.?0*%' "$log"
-            grep -E 'tx_bytes=256/256 rx_valid_bytes=256/256 rx_bad_bytes=256/256 recovery_bytes=256/256 false_starts=[1-9][0-9]*' "$log"
+            grep -E 'tx_bytes=256/256 rx_valid_bytes=256/256 rx_bad_bytes=256/256 recovery_bytes=256/256 false_starts=[1-9][0-9]* reset_events=2 active_resets=1' "$log"
           done
       - name: Merge and report RTL-only coverage points
         run: |
